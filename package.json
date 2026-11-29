@@ -1,6 +1,6 @@
 {
   "name": "chepu-store-extractor",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Amazon and Meesho product extractor",
   "main": "server.js",
   "scripts": {
