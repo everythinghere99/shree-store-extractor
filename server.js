@@ -10,6 +10,7 @@ dotenv.config();
 const app = express();
 const PORT = process.env.PORT || 3000;
 const AMAZON_AFFILIATE_TAG = process.env.AMAZON_AFFILIATE_TAG || '';
+const SCRAPER_API_KEY = process.env.SCRAPER_API_KEY || '';
 
 app.use(cors());
 app.use(express.json({ limit: '2mb' }));
@@ -139,6 +140,25 @@ function cleanImageUrl(value) {
     return url;
 }
 
+function sanitizeExtractedImageUrl(rawValue, asin = '') {
+    let str = String(rawValue || '').trim();
+
+    if (str.includes(',')) {
+        const parts = str.split(',').map(s => s.trim());
+        const httpsPart = parts.find(p => /^https?:\/\//i.test(p));
+        str = httpsPart || parts[0];
+    }
+
+    const cleaned = cleanImageUrl(str);
+    if (cleaned) return cleaned;
+
+    if (asin) {
+        return `https://m.media-amazon.com/images/P/${asin}.01._SCLZZZZZZZ_SX900_.jpg`;
+    }
+
+    return '';
+}
+
 function uniqueStrings(values) {
     const seen = new Set();
     const output = [];
@@ -160,7 +180,7 @@ function uniqueImages(values) {
     const output = [];
 
     for (const value of values || []) {
-        const item = cleanImageUrl(value);
+        const item = sanitizeExtractedImageUrl(value);
 
         if (!item || seen.has(item)) continue;
 
@@ -172,7 +192,7 @@ function uniqueImages(values) {
 }
 
 function addIfUsefulImage(list, value) {
-    const image = cleanImageUrl(value);
+    const image = sanitizeExtractedImageUrl(value);
 
     if (image) {
         list.push(image);
@@ -1177,8 +1197,8 @@ async function extractMeeshoProduct(
 
         if (ogImage) {
             data.images = [
-                ogImage
-            ];
+                sanitizeExtractedImageUrl(ogImage)
+            ].filter(Boolean);
         }
     }
 
@@ -1508,14 +1528,13 @@ app.get(
 
                     extractedData.affiliateUrl =
                         `https://www.amazon.in/dp/${extractedData.asin}${tagString}`;
-
-                    if (
-                        !extractedData.image
-                    ) {
-                        extractedData.image =
-                            `https://images-na.ssl-images-amazon.com/images/P/${extractedData.asin}.01._SCLZZZZZZZ_SX900_.jpg`;
-                    }
                 }
+
+                extractedData.image =
+                    sanitizeExtractedImageUrl(
+                        extractedData.image,
+                        extractedData.asin
+                    );
 
                 if (
                     extractedData.price
@@ -1774,13 +1793,11 @@ function buildProductCode({
             price || ''
         ).trim() || '₹0';
 
-    
-const imageUrls =
-    String(image || '')
-        .split(/\r?\n/)
-        .map(x => x.trim())
-        .filter(Boolean);
-
+    const imageUrls =
+        String(image || '')
+            .split(/\r?\n/)
+            .map(x => sanitizeExtractedImageUrl(x))
+            .filter(Boolean);
 
     const uniqueImages =
         [
@@ -2687,21 +2704,21 @@ app.post(
                 });
 
             const beforeAffiliateEnd =
-    githubFile.content.slice(
-        0,
-        affiliateEnd
-    ).replace(
-        /}\s*$/,
-        '},'
-    );
+                githubFile.content.slice(
+                    0,
+                    affiliateEnd
+                ).replace(
+                    /}\s*$/,
+                    '},'
+                );
 
-const updatedContent =
-    beforeAffiliateEnd +
-    '\n' +
-    productCode +
-    githubFile.content.slice(
-        affiliateEnd
-    );
+            const updatedContent =
+                beforeAffiliateEnd +
+                '\n' +
+                productCode +
+                githubFile.content.slice(
+                    affiliateEnd
+                );
 
             const encodedContent =
                 Buffer.from(
@@ -2876,21 +2893,21 @@ app.post(
                 closingMatch.index;
 
             const beforeResellingEnd =
-    githubFile.content.slice(
-        0,
-        resellingEnd
-    ).replace(
-        /}\s*$/,
-        '},'
-    );
+                githubFile.content.slice(
+                    0,
+                    resellingEnd
+                ).replace(
+                    /}\s*$/,
+                    '},'
+                );
 
-const updatedContent =
-    beforeResellingEnd +
-    '\n' +
-    productCode +
-    githubFile.content.slice(
-        resellingEnd
-    );
+            const updatedContent =
+                beforeResellingEnd +
+                '\n' +
+                productCode +
+                githubFile.content.slice(
+                    resellingEnd
+                );
 
             const encodedContent =
                 Buffer.from(
