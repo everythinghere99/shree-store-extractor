@@ -101,6 +101,57 @@ async function fetchViaJina(url) {
     }
 }
 
+async function fetchAmazonViaScraperApi(url) {
+    if (!SCRAPER_API_KEY) return null;
+    try {
+        const apiUrl = `http://api.scraperapi.com?api_key=${encodeURIComponent(SCRAPER_API_KEY)}&url=${encodeURIComponent(url)}&premium=true`;
+        const { data } = await axios.get(apiUrl, { timeout: 45000 });
+        if (typeof data !== 'string' || !data.length) return null;
+
+        const $ = cheerio.load(data);
+        const title =
+            $('#productTitle').text().trim() ||
+            $('#title').text().trim() ||
+            $('meta[property="og:title"]').attr('content') ||
+            $('h1').first().text().trim() ||
+            '';
+
+        let price = '';
+        const priceText =
+            $('.a-price .a-offscreen').first().text().trim() ||
+            $('.a-price-whole').first().text().trim() ||
+            $('#priceblock_ourprice').first().text().trim() ||
+            $('#priceblock_dealprice').first().text().trim() ||
+            '';
+
+        if (priceText) {
+            const pMatch = priceText.match(/([0-9][0-9,]*(?:\.[0-9]{1,2})?)/);
+            if (pMatch) price = pMatch[1].replace(/,/g, '');
+        }
+        if (!price) {
+            const jsonPrice = data.match(/"priceAmount"\s*:\s*([0-9]+(?:\.[0-9]+)?)/);
+            if (jsonPrice) price = jsonPrice[1];
+        }
+
+        let image = '';
+        const dynImg = $('#landingImage').attr('data-a-dynamic-image') || $('#imgBlkFront').attr('data-a-dynamic-image') || '';
+        if (dynImg) {
+            try {
+                const imgs = Object.keys(JSON.parse(dynImg));
+                if (imgs.length) image = imgs[0];
+            } catch (_) {}
+        }
+        if (!image) {
+            image = $('#landingImage').attr('src') || $('meta[property="og:image"]').attr('content') || '';
+        }
+
+        return { title, price, image };
+    } catch (err) {
+        console.error('ScraperAPI fallback error:', err.message);
+        return null;
+    }
+}
+
 // =========================================================
 // Generic helpers
 // =========================================================
@@ -1413,13 +1464,14 @@ app.get(
 
     // Agar bot page aaya YA title/price missing reh gaya to Jina se fetch karo
     if (!extractedData.title || !extractedData.price) {
-        const jinaData = await fetchViaJina(finalUrl);
-        if (jinaData) {
-            if (!extractedData.title && jinaData.title) extractedData.title = jinaData.title;
-            if (!extractedData.price && jinaData.price) extractedData.price = jinaData.price;
-            if (!extractedData.image && jinaData.image) extractedData.image = jinaData.image;
-        }
+    const scraperData = await fetchAmazonViaScraperApi(finalUrl);
+    if (scraperData) {
+        if (!extractedData.title && scraperData.title) extractedData.title = scraperData.title;
+        if (!extractedData.price && scraperData.price) extractedData.price = scraperData.price;
+        if (!extractedData.image && scraperData.image) extractedData.image = scraperData.image;
     }
+}
+
 
     extractedData.asin = extractASIN(finalUrl);
 
