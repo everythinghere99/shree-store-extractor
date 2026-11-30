@@ -62,28 +62,39 @@ async function fetchViaJina(url) {
                 Accept: 'application/json',
                 'X-Return-Format': 'markdown'
             },
-            timeout: 15000
+            timeout: 20000
         });
 
         const responseData = response.data?.data || response.data || {};
-        const markdownContent = responseData.content || '';
-        const title = responseData.title || '';
+        const markdownContent = String(responseData.content || '');
+        let title = String(responseData.title || '').trim();
+
+        // Agar JSON title khali ya generic "Amazon.in" hai to markdown heading (# ...) se nikalo
+        if (!title || /^amazon\./i.test(title) || title.toLowerCase().includes('robot check')) {
+            const headingMatch = markdownContent.match(/^#\s+(.+)$/m);
+            if (headingMatch && headingMatch[1]) {
+                title = headingMatch[1].replace(/\[|\]|\*/g, '').trim();
+            }
+        }
 
         let price = '';
-
         const priceMatch = markdownContent.match(
-            /(?:₹|INR|\bRs\.?)\s*([0-9,]+)/i
+            /(?:₹|INR|\bRs\.?)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i
         );
-
         if (priceMatch && priceMatch[1]) {
             price = priceMatch[1].replace(/,/g, '');
         }
 
-        return {
-            title,
-            price,
-            image: ''
-        };
+        // Markdown se Amazon product image bhi pakdo
+        let image = '';
+        const imgMatch = markdownContent.match(
+            /https:\/\/m\.media-amazon\.com\/images\/I\/[A-Za-z0-9+_-]+\.[A-Za-z0-9._-]+\.(?:jpg|jpeg|png|webp)/i
+        );
+        if (imgMatch) {
+            image = imgMatch[0];
+        }
+
+        return { title, price, image };
     } catch (error) {
         console.error('Jina fallback error:', error.message);
         return null;
@@ -1329,263 +1340,121 @@ app.get(
             // AMAZON — EXISTING LOGIC
             // =====================================================
 
-            if (isAmazon) {
-                const extractedData = {
-                    title: '',
-                    price: '',
-                    image: '',
-                    finalUrl,
-                    asin: null,
-                    affiliateUrl:
-                        finalUrl
-                };
+          if (isAmazon) {
+    const extractedData = {
+        title: '',
+        price: '',
+        image: '',
+        finalUrl,
+        asin: null,
+        affiliateUrl: finalUrl
+    };
 
-                if (
-                    response &&
-                    typeof response.data ===
-                        'string' &&
-                    response.data.length >
-                        0
-                ) {
-                    const $ =
-                        cheerio.load(
-                            response.data
-                        );
+    if (response && typeof response.data === 'string' && response.data.length > 0) {
+        const $ = cheerio.load(response.data);
+        const pageTitle = $('title').text().trim().toLowerCase();
 
-                    const pageTitle =
-                        $('title')
-                            .text()
-                            .trim()
-                            .toLowerCase();
+        const isAmazonBotPage =
+            pageTitle.includes('robot check') ||
+            pageTitle.includes('captcha') ||
+            pageTitle.includes('sorry') ||
+            $('form[action="/errors/validateCaptcha"]').length > 0;
 
-                    const isAmazonBotPage =
-                        pageTitle.includes(
-                            'robot check'
-                        ) ||
-                        pageTitle.includes(
-                            'captcha'
-                        ) ||
-                        pageTitle.includes(
-                            'sorry'
-                        ) ||
-                        $(
-                            'form[action="/errors/validateCaptcha"]'
-                        ).length > 0;
+        if (!isAmazonBotPage) {
+            extractedData.title =
+                $('#productTitle').text().trim() ||
+                $('#title').text().trim() ||
+                $('meta[property="og:title"]').attr('content') ||
+                $('h1').first().text().trim() ||
+                '';
 
-                    if (
-                        isAmazonBotPage
-                    ) {
-                        console.log(
-                            'Amazon bot page detected. Trying Jina...'
-                        );
+            const priceText =
+                $('.a-price .a-offscreen').first().text().trim() ||
+                $('.a-price-whole').first().text().trim() ||
+                $('#priceblock_ourprice').first().text().trim() ||
+                $('#priceblock_dealprice').first().text().trim() ||
+                $('.a-color-price').first().text().trim() ||
+                '';
 
-                        const jinaData =
-                            await fetchViaJina(
-                                finalUrl
-                            );
-
-                        if (jinaData) {
-                            extractedData.title =
-                                jinaData.title ||
-                                '';
-
-                            extractedData.price =
-                                jinaData.price ||
-                                '';
-
-                            extractedData.image =
-                                jinaData.image ||
-                                '';
-                        }
-                    } else {
-                        extractedData.title =
-                            $(
-                                '#productTitle'
-                            )
-                                .text()
-                                .trim() ||
-                            $(
-                                'meta[property="og:title"]'
-                            ).attr(
-                                'content'
-                            ) ||
-                            $('h1')
-                                .first()
-                                .text()
-                                .trim() ||
-                            '';
-
-                        const priceText =
-                            $(
-                                '.a-price-whole'
-                            )
-                                .first()
-                                .text()
-                                .trim() ||
-                            $(
-                                '#priceblock_ourprice'
-                            )
-                                .first()
-                                .text()
-                                .trim() ||
-                            $(
-                                '#priceblock_dealprice'
-                            )
-                                .first()
-                                .text()
-                                .trim() ||
-                            $(
-                                '.a-color-price'
-                            )
-                                .first()
-                                .text()
-                                .trim() ||
-                            '';
-
-                        extractedData.price =
-                            priceText.replace(
-                                /[^\d]/g,
-                                ''
-                            );
-
-                        const dynamicImgStr =
-                            $(
-                                '#landingImage'
-                            ).attr(
-                                'data-a-dynamic-image'
-                            ) ||
-                            $(
-                                '#imgBlkFront'
-                            ).attr(
-                                'data-a-dynamic-image'
-                            ) ||
-                            '';
-
-                        if (
-                            dynamicImgStr
-                        ) {
-                            try {
-                                const images =
-                                    JSON.parse(
-                                        dynamicImgStr
-                                    );
-
-                                const imageUrls =
-                                    Object.keys(
-                                        images
-                                    );
-
-                                if (
-                                    imageUrls.length >
-                                    0
-                                ) {
-                                    extractedData.image =
-                                        imageUrls[0];
-                                }
-                            } catch (
-                                error
-                            ) {
-                                console.log(
-                                    'Dynamic image JSON parse failed.'
-                                );
-                            }
-                        }
-
-                        if (
-                            !extractedData.image
-                        ) {
-                            extractedData.image =
-                                $(
-                                    'meta[property="og:image"]'
-                                ).attr(
-                                    'content'
-                                ) ||
-                                $(
-                                    'meta[property="og:image:secure_url"]'
-                                ).attr(
-                                    'content'
-                                ) ||
-                                '';
-                        }
-                    }
-                }
-
-                extractedData.asin =
-                    extractASIN(
-                        finalUrl
-                    );
-
-                if (
-                    extractedData.asin
-                ) {
-                    const tag =
-                        AMAZON_AFFILIATE_TAG.trim();
-
-                    const tagString =
-                        tag
-                            ? `?tag=${encodeURIComponent(tag)}`
-                            : '';
-
-                    extractedData.affiliateUrl =
-                        `https://www.amazon.in/dp/${extractedData.asin}${tagString}`;
-                }
-
-                extractedData.image =
-                    sanitizeExtractedImageUrl(
-                        extractedData.image,
-                        extractedData.asin
-                    );
-
-                if (
-                    extractedData.price
-                ) {
-                    const numericPrice =
-                        parseFloat(
-                            String(
-                                extractedData.price
-                            ).replace(
-                                /[^\d.]/g,
-                                ''
-                            )
-                        );
-
-                    if (
-                        Number.isFinite(
-                            numericPrice
-                        ) &&
-                        numericPrice > 20
-                    ) {
-                        extractedData.price =
-                            `₹${Math.round(
-                                numericPrice
-                            )}`;
-                    } else {
-                        extractedData.price =
-                            '';
-                    }
-                }
-
-                if (
-                    !extractedData.title &&
-                    !extractedData.image &&
-                    !extractedData.price
-                ) {
-                    return res.status(422).json({
-                        success: false,
-                        error:
-                            'Product details could not be extracted. The website may be blocking automated access.',
-                        finalUrl
-                    });
-                }
-
-                return res.json({
-                    success: true,
-                    platform:
-                        'amazon',
-                    data:
-                        extractedData
-                });
+            if (priceText) {
+                const pMatch = priceText.match(/([0-9][0-9,]*(?:\.[0-9]{1,2})?)/);
+                if (pMatch) extractedData.price = pMatch[1].replace(/,/g, '');
             }
+
+            if (!extractedData.price) {
+                const jsonPriceMatch = response.data.match(/"priceAmount"\s*:\s*([0-9]+(?:\.[0-9]+)?)/);
+                if (jsonPriceMatch) extractedData.price = jsonPriceMatch[1];
+            }
+
+            const dynamicImgStr =
+                $('#landingImage').attr('data-a-dynamic-image') ||
+                $('#imgBlkFront').attr('data-a-dynamic-image') ||
+                '';
+
+            if (dynamicImgStr) {
+                try {
+                    const images = JSON.parse(dynamicImgStr);
+                    const imageUrls = Object.keys(images);
+                    if (imageUrls.length > 0) extractedData.image = imageUrls[0];
+                } catch (error) {
+                    console.log('Dynamic image JSON parse failed.');
+                }
+            }
+
+            if (!extractedData.image) {
+                extractedData.image =
+                    $('#landingImage').attr('src') ||
+                    $('meta[property="og:image"]').attr('content') ||
+                    $('meta[property="og:image:secure_url"]').attr('content') ||
+                    '';
+            }
+        }
+    }
+
+    // Agar bot page aaya YA title/price missing reh gaya to Jina se fetch karo
+    if (!extractedData.title || !extractedData.price) {
+        const jinaData = await fetchViaJina(finalUrl);
+        if (jinaData) {
+            if (!extractedData.title && jinaData.title) extractedData.title = jinaData.title;
+            if (!extractedData.price && jinaData.price) extractedData.price = jinaData.price;
+            if (!extractedData.image && jinaData.image) extractedData.image = jinaData.image;
+        }
+    }
+
+    extractedData.asin = extractASIN(finalUrl);
+
+    if (extractedData.asin) {
+        const tag = AMAZON_AFFILIATE_TAG.trim();
+        const tagString = tag ? `?tag=${encodeURIComponent(tag)}` : '';
+        extractedData.affiliateUrl = `https://www.amazon.in/dp/${extractedData.asin}${tagString}`;
+    }
+
+    extractedData.image = sanitizeExtractedImageUrl(extractedData.image, extractedData.asin);
+
+    if (extractedData.price) {
+        const numericPrice = parseFloat(String(extractedData.price).replace(/[^\d.]/g, ''));
+        if (Number.isFinite(numericPrice) && numericPrice > 20) {
+            extractedData.price = `₹${Math.round(numericPrice)}`;
+        } else {
+            extractedData.price = '';
+        }
+    }
+
+    if (!extractedData.title && !extractedData.image && !extractedData.price) {
+        return res.status(422).json({
+            success: false,
+            error: 'Product details could not be extracted. The website may be blocking automated access.',
+            finalUrl
+        });
+    }
+
+    return res.json({
+        success: true,
+        platform: 'amazon',
+        data: extractedData
+    });
+}
+
 
             // =====================================================
             // MEESHO
